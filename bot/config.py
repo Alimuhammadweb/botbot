@@ -126,13 +126,20 @@ def _derive_categories_url(api_url: str) -> str:
 
 CATEGORIES_URL = _env("CATEGORIES_URL") or _derive_categories_url(API_URL)
 
+# ---- Render / webhook (ixtiyoriy) -------------------------------------------
+# WEBHOOK_URL (yoki Render avtomatik beradigan RENDER_EXTERNAL_URL) bo'lsa bot webhook rejimida,
+# bo'lmasa avvalgidek polling rejimida ishlaydi (lokal ishlab chiqish uchun).
+PORT = int(_env_number("PORT", 10000, 1, 65535))
+WEBHOOK_BASE_URL: str | None = (_env("WEBHOOK_URL") or _env("RENDER_EXTERNAL_URL") or "").rstrip("/") or None
+WEBHOOK_SECRET = _env("WEBHOOK_SECRET")
+
 _BEARER_RE = re.compile(r"(?i)(bearer\s+)[^\s'\"]+")
 
 
 def redact(text) -> str:
     """Xato matnlaridan maxfiy kalitlarni (token, API secret, Bearer) yashiradi."""
     result = str(text)
-    for secret in (BOT_TOKEN, API_SECRET):
+    for secret in (BOT_TOKEN, API_SECRET, WEBHOOK_SECRET):
         if secret:
             result = result.replace(secret, "***")
     return _BEARER_RE.sub(r"\1***", result)
