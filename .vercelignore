@@ -1,9 +1,0 @@
-legacy-python-reference
-*.sqlite3
-*.sqlite3-wal
-*.sqlite3-shm
-.env
-.env.*
-!.env.example
-tests
-coverage

@@ -1,15 +1,4 @@
-node_modules
-.next
-out
-*.tsbuildinfo
-next-env.d.ts
 .env
-.env.*
-!.env.example
-.vercel
-src/generated
-coverage
+.venv/
+__pycache__/
 *.sqlite3
-*.sqlite3-wal
-*.sqlite3-shm
-.DS_Store
