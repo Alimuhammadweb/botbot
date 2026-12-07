@@ -1,0 +1,109 @@
+// PostgreSQL schema — migrated from the SQLite schema (user_version = 2) of the Python bot.
+// Table/column names stay snake_case (same as before) so the data model is recognisable.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// A post (from a source channel or created in the bot with /new).
+/// `id` is preserved on import: it is embedded in existing inline-button callback_data.
+model Post {
+  id             Int       @id @default(autoincrement())
+  externalId     String    @unique @map("external_id")
+  chatId         BigInt?   @map("chat_id")
+  messageId      Int?      @map("message_id")
+  title          String
+  content        String
+  /// {"type":"album","images":[{message_id,file_unique_id,sizes:[...]}]} (legacy "photo" shape still readable)
+  media          Json?
+  status         String    @default("pending")
+  adminMessageId Int?      @map("admin_message_id")
+  siteRef        String?   @map("site_ref")
+  lastError      String?   @map("last_error")
+  mediaGroupId   String?   @map("media_group_id")
+  sourceTitle    String?   @map("source_title")
+  sourceDate     DateTime? @map("source_date") @db.Timestamptz(3)
+  editedTitle    String?   @map("edited_title")
+  editedContent  String?   @map("edited_content")
+  language       String?
+  categoryKey    String?   @map("category_key")
+  coverIndex     Int       @default(0) @map("cover_index")
+  /// JSON array of excluded image indexes, e.g. [0,2]
+  excludedImages Json?     @map("excluded_images")
+  adminId        BigInt?   @map("admin_id")
+  articleId      Int?      @map("article_id")
+  articleStatus  String?   @map("article_status")
+  attempts       Int       @default(0)
+  /// Stable per post: "tg:<external_id>" or "tg:new:<token>". NULLs are distinct in PostgreSQL.
+  idempotencyKey String?   @unique @map("idempotency_key")
+  notes          String?
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([status, id])
+  @@index([chatId, mediaGroupId])
+  @@index([adminId, status])
+  @@map("posts")
+}
+
+/// What the admin's next text/photo message means (replaces PTB conversation state).
+model AdminState {
+  adminId        BigInt   @id @map("admin_id")
+  postId         Int      @map("post_id")
+  action         String
+  chatId         BigInt?  @map("chat_id")
+  messageId      Int?     @map("message_id")
+  /// Replaces context.user_data["last_group"]: collapses replies to album uploads.
+  lastMediaGroup String?  @map("last_media_group")
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([postId])
+  @@map("admin_state")
+}
+
+/// Parts of a channel album, persisted immediately (serverless: no in-memory timers).
+model AlbumPart {
+  id           Int      @id @default(autoincrement())
+  chatId       BigInt   @map("chat_id")
+  mediaGroupId String   @map("media_group_id")
+  messageId    Int      @map("message_id")
+  text         String   @default("")
+  image        Json?
+  unsupported  String?
+  sourceTitle  String?  @map("source_title")
+  /// ISO-8601 UTC string, as in the original
+  msgDate      String?  @map("msg_date")
+  receivedAt   DateTime @default(now()) @map("received_at") @db.Timestamptz(3)
+
+  @@unique([chatId, mediaGroupId, messageId])
+  @@index([receivedAt])
+  @@map("album_parts")
+}
+
+/// Telegram update_id idempotency: a webhook delivery is processed at most once.
+model ProcessedUpdate {
+  updateId   BigInt    @id @map("update_id")
+  kind       String
+  /// received | done | failed
+  status     String    @default("received")
+  error      String?
+  receivedAt DateTime  @default(now()) @map("received_at") @db.Timestamptz(3)
+  finishedAt DateTime? @map("finished_at") @db.Timestamptz(3)
+
+  @@index([receivedAt])
+  @@map("processed_updates")
+}
+
+/// Tiny shared key/value cache (site categories) — replaces per-process memory.
+model KvCache {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("kv_cache")
+}
