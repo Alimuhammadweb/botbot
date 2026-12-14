@@ -24,7 +24,7 @@ python -m unittest discover -s tests -v                  # testlar
 python main.py                                           # ishga tushirish
 ```
 Eski `bot_data.sqlite3` o‘z joyida qoladi: birinchi ishga tushishda avtomatik migratsiya qilinadi va `bot_data.sqlite3.bak-v0-<vaqt>` zaxira nusxasi olinadi.
-**Bir vaqtda faqat bitta bot nusxasi ishlasin** (aks holda Telegram `Conflict` xatosi).
+**Bir vaqtda faqat bitta bot nusxasi ishlasin.** Bot endi bir xil container/filesystem ichida OS process-lock oladi; shu muhitda ikkinchi nusxa ishga tushsa, PID ko'rsatib darhol to'xtaydi. Telegram boshqa serverdagi (masalan, PythonAnywhere yoki lokal kompyuter) nusxani ham aniqlasa, `Conflict` xatosida cheksiz qayta urinish o'rniga xavfsiz to'xtaydi. Bu lock turli hostinglar orasida umumiy emas — Railway, PythonAnywhere va lokal kompyuterda ayni token bilan ishlayotgan eski botlarni alohida to'xtatish kerak.
 
 ## Uzun matn (5000 so‘zgacha)
 - Limit **so‘z** bilan o‘lchanadi: `MAX_TEXT_WORDS=5000` (`.env` orqali o‘zgartiriladi). So‘z = harf/raqam ketma-ketligi (o‘zbek lotin/kirill, rus; `o‘zbek`, `ва-ҳоказо` — bitta so‘z; emoji va tinish belgilari so‘z emas; havola = 1 so‘z). `MAX_TEXT_LEN` (120 000 belgi) faqat himoya chegarasi.

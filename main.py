@@ -1,7 +1,11 @@
 import asyncio
 import logging
+import os
+import tempfile
+from pathlib import Path
 
 from telegram import BotCommand
+from telegram.error import Conflict, TelegramError
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -111,58 +115,161 @@ def build_application() -> Application:
     return app
 
 
-async def main():
-    recovered = db.init_db()
-    if recovered:
-        log.warning(
-            "%d ta 'sending' holatida qolgan post 'failed' ga o‘tkazildi "
-            "(qayta yuborish xavfsiz: dublikat yaratilmaydi).", recovered,
-        )
-    purge_old_cache()
+class ProcessLock:
+    """Prevent two polling processes in the same Railway container/filesystem."""
 
-    app = build_application()
+    def __init__(self, file_handle, lock_path: str):
+        self.file_handle = file_handle
+        self.lock_path = lock_path
 
-    log.info("ForJob/Antikor Telegram bot ishga tushmoqda")
-    log.info("API_URL=%s CATEGORIES_URL=%s max_request_bytes=%d",
-             API_URL, CATEGORIES_URL, MAX_REQUEST_BYTES)
-
-    async with app:
-        me = await app.bot.get_me()
-        log.info("Bot: @%s", me.username)
-
-        admin_ok = False
+    def release(self) -> None:
         try:
-            await app.bot.get_chat(ADMIN_ID)
-            admin_ok = True
-            log.info("Admin chat topildi: %s", ADMIN_ID)
-        except Exception as error:  # noqa: BLE001
-            log.warning(
-                "Admin chatga (%s) ulanib bo‘lmadi: %r. "
-                "Admin botga kirib /start bosganiga ishonch hosil qiling.", ADMIN_ID, error,
-            )
-
-        try:
-            await app.bot.set_my_commands(COMMANDS)
-        except Exception as error:  # noqa: BLE001
-            log.warning("Buyruqlar ro‘yxatini o‘rnatib bo‘lmadi: %r", error)
-
-        await app.start()
-        await app.updater.start_polling(
-            allowed_updates=["message", "callback_query", "channel_post"]
-        )
-
-        # Oldingi ishga tushishdan qolganlar: tugallanmagan albomlar va adminga yetmagan postlar
-        await collector.recover(app.bot)
-        if admin_ok:
-            count = await announce_unsent(app.bot)
-            if count:
-                log.info("%d ta post adminga qayta yuborildi.", count)
-
-        try:
-            await asyncio.Event().wait()
+            if os.name == "nt":
+                import msvcrt
+                self.file_handle.seek(0)
+                msvcrt.locking(self.file_handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.file_handle.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            log.exception("Polling process lockni bo'shatishda xato")
         finally:
-            await app.updater.stop()
-            await app.stop()
+            self.file_handle.close()
+
+
+def acquire_process_lock() -> ProcessLock:
+    """Acquire a non-blocking OS lock; stale lock files are safe and reusable."""
+    lock_path = os.getenv(
+        "BOT_POLLING_LOCK_FILE",
+        str(Path(tempfile.gettempdir()) / "antikorr_bot_polling.lock"),
+    )
+    handle = open(lock_path, "a+b")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0, os.SEEK_END)
+            if handle.tell() == 0:
+                handle.write(b"0")
+                handle.flush()
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        handle.seek(0)
+        handle.truncate()
+        handle.write(str(os.getpid()).encode("ascii"))
+        handle.flush()
+        log.info("Polling process lock olindi: path=%s pid=%s", lock_path, os.getpid())
+        return ProcessLock(handle, lock_path)
+    except (OSError, BlockingIOError):
+        handle.seek(0)
+        owner = handle.read().decode("ascii", errors="replace").strip() or "noma'lum"
+        handle.close()
+        raise RuntimeError(
+            f"Shu muhitda botning boshqa polling jarayoni ishlayapti "
+            f"(lock={lock_path}, pid={owner}). Ikkinchi nusxani ishga tushirmang."
+        )
+
+
+async def main():
+    try:
+        process_lock = acquire_process_lock()
+    except RuntimeError as error:
+        log.critical("BOT ISHGA TUSHMADI: %s", error)
+        raise SystemExit(1) from error
+
+    try:
+        recovered = db.init_db()
+        if recovered:
+            log.warning(
+                "%d ta 'sending' holatida qolgan post 'failed' ga o‘tkazildi "
+                "(qayta yuborish xavfsiz: dublikat yaratilmaydi).", recovered,
+            )
+        purge_old_cache()
+
+        app = build_application()
+
+        log.info("ForJob/Antikor Telegram bot ishga tushmoqda")
+        log.info("API_URL=%s CATEGORIES_URL=%s max_request_bytes=%d",
+                 API_URL, CATEGORIES_URL, MAX_REQUEST_BYTES)
+
+        polling_conflict = asyncio.Event()
+        conflict_reported = False
+
+        def polling_error_callback(error: TelegramError) -> None:
+            nonlocal conflict_reported
+            if isinstance(error, Conflict):
+                if not conflict_reported:
+                    conflict_reported = True
+                    log.critical(
+                        "TELEGRAM POLLING CONFLICT: boshqa server yoki jarayon ayni BOT_TOKEN "
+                        "bilan getUpdates chaqiryapti. Railway'da bitta replica qoldiring; "
+                        "PythonAnywhere, lokal kompyuter va eski deploymentdagi botni to'xtating. "
+                        "Bu nusxa xavfsiz to'xtaydi, cheksiz retry qilmaydi."
+                    )
+                    polling_conflict.set()
+            else:
+                log.warning("Telegram polling vaqtinchalik xatosi: %r", error)
+
+        log.info("Bot polling boshlanishidan oldin Telegram bilan bog'lanmoqda")
+        async with app:
+            me = await app.bot.get_me()
+            log.info("Bot: @%s", me.username)
+
+            admin_ok = False
+            try:
+                await app.bot.get_chat(ADMIN_ID)
+                admin_ok = True
+                log.info("Admin chat topildi: %s", ADMIN_ID)
+            except Exception as error:  # noqa: BLE001
+                log.warning(
+                    "Admin chatga (%s) ulanib bo‘lmadi: %r. "
+                    "Admin botga kirib /start bosganiga ishonch hosil qiling.", ADMIN_ID, error,
+                )
+
+            try:
+                await app.bot.set_my_commands(COMMANDS)
+            except Exception as error:  # noqa: BLE001
+                log.warning("Buyruqlar ro‘yxatini o‘rnatib bo‘lmadi: %r", error)
+
+            await app.start()
+            try:
+                await app.updater.start_polling(
+                    allowed_updates=["message", "callback_query", "channel_post"],
+                    error_callback=polling_error_callback,
+                )
+            except Conflict:
+                log.critical(
+                    "TELEGRAM POLLING CONFLICT STARTUP: getUpdates boshqa bot instance tomonidan "
+                    "ishlatilyapti. Boshqa hosting/lokal jarayonni to'xtating."
+                )
+                if app.running:
+                    await app.stop()
+                raise SystemExit(1)
+
+            # Oldingi ishga tushishdan qolganlar: tugallanmagan albomlar va adminga yetmagan postlar
+            await collector.recover(app.bot)
+            if admin_ok:
+                count = await announce_unsent(app.bot)
+                if count:
+                    log.info("%d ta post adminga qayta yuborildi.", count)
+
+            try:
+                await polling_conflict.wait()
+                log.critical(
+                    "Polling to'xtatilyapti: Telegram token boshqa getUpdates instance tomonidan ishlatilmoqda."
+                )
+            finally:
+                if app.updater.running:
+                    await app.updater.stop()
+                if app.running:
+                    await app.stop()
+
+        if conflict_reported:
+            raise SystemExit(1)
+    finally:
+        process_lock.release()
 
 
 if __name__ == "__main__":
