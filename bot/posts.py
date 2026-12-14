@@ -11,13 +11,41 @@ from bot.media import build_media, image_entry, images_of
 UNSUPPORTED_MEDIA = (
     "video", "animation", "audio", "voice", "video_note", "document",
     "sticker", "poll", "contact", "location", "venue", "dice", "game",
-    "story", "paid_media",
+    "story", "paid_media", "checklist", "checklist_tasks_done", "checklist_tasks_added",
+    "giveaway_created", "giveaway", "giveaway_winners", "boost_added",
+    "chat_background_set", "users_shared", "chat_shared", "web_app_data",
+    "invoice", "successful_payment", "refunded_payment", "passport_data",
+    "proximity_alert_triggered", "video_chat_started", "video_chat_ended",
+    "video_chat_scheduled", "video_chat_participants_invited", "write_access_allowed",
+    "forum_topic_created", "forum_topic_edited", "forum_topic_closed", "forum_topic_reopened",
+    "general_forum_topic_hidden", "general_forum_topic_unhidden", "connected_website",
+    "gift", "unique_gift", "paid_message_price_changed", "direct_messages_topic_created",
+    "suggested_post_approved", "suggested_post_declined", "suggested_post_paid",
+    "suggested_post_refunded",
 )
 _UNSUPPORTED_UZ = {
     "video": "video", "animation": "GIF/animatsiya", "audio": "audio", "voice": "ovozli xabar",
     "video_note": "video xabar", "document": "hujjat/fayl", "sticker": "stiker",
     "poll": "so'rovnoma", "contact": "kontakt", "location": "joylashuv", "venue": "joy",
     "dice": "dice", "game": "o'yin", "story": "hikoya", "paid_media": "pullik media",
+    "checklist": "ro'yxat (checklist)", "checklist_tasks_done": "bajarilgan vazifalar ro'yxati",
+    "checklist_tasks_added": "ro'yxatga qo'shilgan vazifalar", "giveaway_created": "tanlov yaratish xabari",
+    "giveaway": "tanlov", "giveaway_winners": "tanlov g'oliblari", "boost_added": "kanal boost xabari",
+    "chat_background_set": "chat foni o'zgartirilgan xabar", "users_shared": "foydalanuvchi ulashish xabari",
+    "chat_shared": "chat ulashish xabari", "web_app_data": "web-ilova ma'lumoti",
+    "invoice": "to'lov hisobi", "successful_payment": "to'lov xabari",
+    "refunded_payment": "qaytarilgan to'lov", "passport_data": "pasport ma'lumoti",
+    "proximity_alert_triggered": "yaqinlik ogohlantirishi", "video_chat_started": "videochat boshlandi",
+    "video_chat_ended": "videochat tugadi", "video_chat_scheduled": "videochat rejalashtirildi",
+    "video_chat_participants_invited": "videochat taklifi", "write_access_allowed": "yozish ruxsati xabari",
+    "forum_topic_created": "forum mavzusi yaratildi", "forum_topic_edited": "forum mavzusi tahrirlandi",
+    "forum_topic_closed": "forum mavzusi yopildi", "forum_topic_reopened": "forum mavzusi qayta ochildi",
+    "general_forum_topic_hidden": "umumiy mavzu yashirildi", "general_forum_topic_unhidden": "umumiy mavzu ko'rsatildi",
+    "connected_website": "ulangan sayt xabari", "gift": "sovg'a", "unique_gift": "noyob sovg'a",
+    "paid_message_price_changed": "pullik xabar narxi o'zgardi", "direct_messages_topic_created": "to'g'ridan-to'g'ri xabar mavzusi",
+    "suggested_post_approved": "taklif qilingan post tasdiqlandi", "suggested_post_declined": "taklif qilingan post rad etildi",
+    "suggested_post_paid": "taklif qilingan post uchun to'lov", "suggested_post_refunded": "post to'lovi qaytarildi",
+    "empty_message": "matn yoki rasm mavjud emas",
 }
 
 
@@ -46,6 +74,23 @@ def parse_message(msg) -> Part:
             if getattr(msg, name, None):
                 unsupported = name
                 break
+
+    # python-telegram-bot eski versiyasi Bot API'ga keyinroq qo'shilgan maydonlarni
+    # tanimasligi mumkin. Bunday maydonlar TelegramObject.api_kwargs ichida qoladi.
+    # Ularni tekshirib, post turini "noma'lum" deb yo'qotib qo'ymaslik kerak.
+    if image is None and not text and unsupported is None:
+        extra_fields = getattr(msg, "api_kwargs", None) or {}
+        if isinstance(extra_fields, dict):
+            for name, value in extra_fields.items():
+                if value is not None and value is not False:
+                    unsupported = str(name)
+                    break
+
+    # Xizmat xabari yoki bo'sh kanal yangilanishi bo'lsa, sababsiz "noma'lum tur"
+    # deb ko'rsatmaslik uchun aniq holatni belgilaymiz.
+    if image is None and not text and unsupported is None:
+        unsupported = "empty_message"
+
     chat = msg.chat
     source = chat.title or (f"@{chat.username}" if chat.username else str(chat.id))
     date = msg.date.astimezone(timezone.utc).isoformat(timespec="seconds") if msg.date else None

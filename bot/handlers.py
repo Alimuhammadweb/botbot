@@ -174,12 +174,19 @@ async def ingest(bot, chat_id: int, group: str | None, parts: list[Part]) -> Non
 
     if assembled is None:
         kinds = sorted({p.unsupported for p in parts if p.unsupported})
-        names = ", ".join(unsupported_label(k) for k in kinds) or "noma'lum tur"
-        log_event(log, logging.INFO, "post_ignored", chat_id=chat_id, kinds=kinds)
+        names = ", ".join(unsupported_label(k) for k in kinds) or "matn yoki rasm mavjud emas"
+        log_event(
+            log, logging.INFO, "post_ignored", chat_id=chat_id, kinds=kinds,
+            message_ids=[p.message_id for p in parts],
+            has_text=any(bool(p.text) for p in parts),
+            has_image=any(bool(p.image) for p in parts),
+        )
         await notify_admin(
             bot,
-            f"⚠️ Kanalda qo'llab-quvvatlanmaydigan post ({names}) topildi va e'tiborsiz "
-            "qoldirildi.\n\nBot faqat matn va rasmlarni (JPEG, PNG, WebP) qabul qiladi.",
+            f"⚠️ Kanal posti qabul qilinmadi: {names}.\n\n"
+            "Bot faqat matn va rasmlarni (JPEG, PNG, WebP) qabul qiladi. "
+            "Agar bu oddiy matn yoki rasmli post bo'lsa, Railway Deploy Logs'dagi "
+            "post_ignored yozuvini tekshirish kerak.",
         )
         return
 

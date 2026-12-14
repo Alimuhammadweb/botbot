@@ -31,7 +31,7 @@ import httpx  # noqa: E402
 from telegram.error import BadRequest  # noqa: E402
 
 from bot import api, categories, config, db, handlers, media, ui  # noqa: E402
-from bot.posts import assemble, included, Part, split_post_text  # noqa: E402
+from bot.posts import assemble, included, Part, split_post_text, parse_message, unsupported_label  # noqa: E402
 
 CH = -1001234567890
 ADMIN, ADMIN2, STRANGER = 111, 222, 999
@@ -1092,6 +1092,20 @@ class TestImagesAndAlbums(BaseCase):
         p = db.get_by_external_id(f"{CH}:mg:G4")
         self.assertEqual(len(handlers.all_images(p)), 2)
         self.assertEqual(db.pending_album_groups(), [])
+
+    async def test_unknown_new_telegram_media_field_is_reported_by_name(self):
+        msg = channel_msg(29)
+        msg.api_kwargs = {"new_telegram_media_type": {"id": "x"}}
+        part = parse_message(msg)
+        self.assertEqual(part.unsupported, "new_telegram_media_type")
+        self.assertEqual(unsupported_label(part.unsupported), "new_telegram_media_type")
+
+    async def test_empty_service_message_is_not_reported_as_unknown_type(self):
+        msg = channel_msg(28)
+        msg.api_kwargs = {}
+        part = parse_message(msg)
+        self.assertEqual(part.unsupported, "empty_message")
+        self.assertEqual(unsupported_label(part.unsupported), "matn yoki rasm mavjud emas")
 
     async def test_unsupported_media(self):
         s = SimpleNamespace(bot=self.bot)
