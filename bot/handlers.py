@@ -17,6 +17,7 @@ Admin ID olish bo'limi:
 - Menyudagi "🆔 ID olish"  -- yo'riqnoma (tugma ui.py'da qo'shiladi, pastdagi izohga qarang).
 """
 
+import asyncio
 import json
 import logging
 import re
@@ -32,7 +33,7 @@ from bot.albums import AlbumCollector
 from bot.api import ApiError
 from bot.categories import clear_cache, get_categories
 from bot.config import (
-    ADMIN_ID, ADMIN_IDS, ALBUM_MAX_WAIT_SECONDS, ALBUM_QUIET_SECONDS, MAX_IMAGES, MAX_TEXT_LEN,
+    ADMIN_ID, ADMIN_IDS, ALBUM_MAX_WAIT_SECONDS, ALBUM_QUIET_SECONDS, MAX_IMAGES,
     MAX_TITLE_LEN, SOURCE_CHANNEL_ID, SOURCE_CHANNEL_USERNAME, redact,
 )
 from bot.logging_setup import log_event
@@ -42,10 +43,19 @@ from bot.posts import (
     parse_message, unsupported_label,
 )
 from bot.publisher import publish
+from bot.textutil import count_words, join_chunks, text_problem
 
 log = logging.getLogger(__name__)
 
 POST_CALLBACK = re.compile(r"^([a-z]{1,4}):(\d{1,12})(?::([A-Za-z0-9_-]{1,32}))?$")
+
+# Telegram bitta xabarni 4096 belgigacha qabul qiladi. Shunga yaqin xabar uzun matnning
+# birinchi bo'lagi bo'lishi mumkin: bunday matn bo'laklarni yig'ish rejimiga o'tadi.
+LONG_CHUNK_CHARS = 3500
+COLLECT_ACTIONS = ("new_collect", "text_collect", "text_append")
+# Bir administratorning matn xabarlari ketma-ket (kelish tartibida) qayta ishlanadi:
+# concurrent_updates yoqilgan bo'lsa ham uzun matn bo'laklari bir-biriga xalaqit bermaydi.
+_text_locks: dict[int, asyncio.Lock] = {}
 
 NOT_ADMIN_TEXT = "Bu bot faqat administrator uchun."
 NO_RIGHTS_TEXT = "Sizda bu amalni bajarish huquqi yo'q!"
@@ -445,7 +455,10 @@ async def cancel_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     if not is_admin(user):
         return
-    had_state = db.get_state(user.id) is not None
+    old_state = db.get_state(user.id)
+    had_state = old_state is not None
+    if old_state is not None:
+        db.clear_text_chunks(old_state["post_id"])
     db.clear_state(user.id)
     released = db.release_workflows(user.id)
     if released:
@@ -695,6 +708,7 @@ async def act_back(c: Ctx):
             await _do(c, (status,), db.PENDING, admin_id=None, category_key=None)
     elif status == db.REVIEWING:
         db.clear_state(c.admin_id)
+        db.clear_text_chunks(c.pid)
         await _do(c, (status,), db.AWAITING_CONFIRMATION)
     else:
         await _stale(c)
@@ -718,6 +732,7 @@ async def act_images_done(c: Ctx):  # ➡️ Ko'rib chiqish
 
 async def act_edit_menu(c: Ctx):
     db.clear_state(c.admin_id)
+    db.clear_text_chunks(c.pid)
     await _do(c, (db.AWAITING_CONFIRMATION, db.REVIEWING), db.REVIEWING)
 
 
@@ -729,6 +744,79 @@ async def act_edit_input(c: Ctx, field: str):
     await _answer(c.query)
     text, markup = ui.input_prompt_screen(c.post, field)
     await _render(c, text, markup)
+
+
+async def act_edit_append(c: Ctx):  # ➕ Matn qo'shish: mavjud matnning oxiriga davomini yozish
+    if c.post["status"] != db.REVIEWING:
+        await _stale(c)
+        return
+    db.clear_text_chunks(c.pid)
+    db.add_text_chunk(c.pid, 0, effective_text(c.post))  # 0 -- mavjud matn (har doim birinchi)
+    db.set_state(c.admin_id, c.pid, "text_append", c.chat_id, c.message_id)
+    await _answer(c.query)
+    joined = join_chunks(db.text_chunks(c.pid))
+    text, markup = ui.collect_screen(c.post, joined, new_flow=False, append=True)
+    await _render(c, text, markup)
+
+
+def _collect_state(c: Ctx) -> dict | None:
+    state = db.get_state(c.admin_id)
+    if state is None or state["post_id"] != c.pid or state["action"] not in COLLECT_ACTIONS:
+        return None
+    return state
+
+
+async def act_collect_reset(c: Ctx):  # 🧹 Qaytadan boshlash
+    state = _collect_state(c)
+    if state is None:
+        await _stale(c)
+        return
+    db.clear_text_chunks(c.pid, keep_base=state["action"] == "text_append")
+    await _answer(c.query, "Tozalandi. Matnni qaytadan yuboring.")
+    joined = join_chunks(db.text_chunks(c.pid))
+    text, markup = ui.collect_screen(
+        c.post, joined, new_flow=state["action"] == "new_collect",
+        append=state["action"] == "text_append",
+    )
+    await _render(c, text, markup)
+
+
+async def act_collect_done(c: Ctx):  # ✅ Tayyor
+    state = _collect_state(c)
+    if state is None:
+        await _stale(c)
+        return
+    joined = join_chunks(db.text_chunks(c.pid))
+    if not joined:
+        await _answer(c.query, "Hali matn yuborilmadi.", alert=True)
+        return
+    problem = text_problem(joined)
+    if problem:
+        await _answer(c.query, (problem + " «🧹 Qaytadan boshlash» ni bosing.")[:200], alert=True)
+        return
+
+    if state["action"] == "new_collect":
+        if not db.transition(c.pid, (db.DRAFTING,), db.AWAITING_CATEGORY, actor=c.admin_id,
+                             content=joined):
+            await _stale(c)
+            return
+        db.clear_state(c.admin_id)
+        db.clear_text_chunks(c.pid)
+        await _answer(c.query, "Matn qabul qilindi.")
+        await _edit(c.bot, c.chat_id, c.message_id,
+                    f"✅ Matn qabul qilindi ({count_words(joined)} so'z).")
+        await _send_categories(c.bot, c.chat_id, db.get_post(c.pid))
+        log_event(log, logging.INFO, "text_collect_done", post_id=c.pid, chars=len(joined))
+        return
+
+    if not db.transition(c.pid, (db.REVIEWING,), None, actor=c.admin_id, edited_content=joined):
+        await _stale(c)
+        return
+    db.clear_state(c.admin_id)
+    db.clear_text_chunks(c.pid)
+    await _answer(c.query, "Matn saqlandi.")
+    await _show(c)
+    log_event(log, logging.INFO, "text_collect_done", post_id=c.pid, chars=len(joined))
 
 
 async def act_edit_title(c: Ctx):
@@ -812,6 +900,8 @@ async def act_confirm(c: Ctx):  # ✅ Tasdiqlash va yuborish
             problem = "Avval kategoriyani tanlang."
         elif not effective_text(post):
             problem = "Matn bo'sh. «🛠 Tahrirlash» orqali matn kiriting."
+        elif text_problem(effective_text(post)):
+            problem = text_problem(effective_text(post))
         elif not (post.get("edited_title") or post.get("title") or "").strip():
             problem = "Sarlavha bo'sh. «🛠 Tahrirlash» orqali sarlavha kiriting."
         if problem:
@@ -868,6 +958,7 @@ ACTIONS = {
     "chl": act_obsolete, "dn": act_images_done, "chc": act_change_category,
     "c": act_category_page, "rf": act_category_refresh, "k": act_category_pick,
     "b": act_back, "e": act_edit_menu, "et": act_edit_title, "ex": act_edit_text,
+    "ea": act_edit_append, "cd": act_collect_done, "cr": act_collect_reset,
     "ec": act_cover_menu, "ed": act_remove_menu, "cv": act_cover_set,
     "rm": act_remove_toggle, "rs": act_reset_edits, "ok": act_confirm,
     "rt": act_retry, "v": act_view, "noop": act_noop,
@@ -933,6 +1024,55 @@ async def _validate(message, value: str, limit: int, what: str) -> bool:
     return True
 
 
+async def _validate_text(message, value: str) -> bool:
+    """Matn: bo'sh emas va 5000 so'z (MAX_TEXT_WORDS) / MAX_TEXT_LEN dan oshmaydi."""
+    if not value:
+        await message.reply_text("Matn bo'sh bo'lmasligi kerak. Qayta yuboring yoki /cancel.")
+        return False
+    problem = text_problem(value)
+    if problem:
+        await message.reply_text(f"{problem}\n\nQisqartirib qayta yuboring yoki /cancel.")
+        return False
+    return True
+
+
+async def _show_collect(context, message, state: dict, post: dict, *, new_flow: bool) -> None:
+    """Yig'ilgan bo'laklar bo'yicha holat xabarini yangilaydi (yo'q bo'lsa yangisini yuboradi)."""
+    joined = join_chunks(db.text_chunks(post["id"]))
+    text, markup = ui.collect_screen(
+        post, joined, new_flow=new_flow, append=state["action"] == "text_append"
+    )
+    if await _edit(context.bot, state["chat_id"], state["message_id"], text, markup):
+        return
+    sent = await _safe_send(context.bot, message.chat_id, text, markup)
+    if sent is not None:
+        db.set_state(message.from_user.id, post["id"], state["action"], message.chat_id,
+                     sent.message_id)
+
+
+async def _begin_collect(context, message, state: dict, post: dict, *, new_flow: bool) -> None:
+    """Birinchi uzun bo'lak: eski bo'laklar tozalanadi, yig'ish rejimi boshlanadi."""
+    user_id = message.from_user.id
+    db.clear_text_chunks(post["id"])
+    db.add_text_chunk(post["id"], message.message_id, message.text)
+    action = "new_collect" if new_flow else "text_collect"
+    joined = join_chunks(db.text_chunks(post["id"]))
+    text, markup = ui.collect_screen(post, joined, new_flow=new_flow, append=False)
+    if new_flow:
+        sent = await message.reply_text(text, reply_markup=markup)
+        db.set_state(user_id, post["id"], action, message.chat_id, sent.message_id)
+    else:
+        db.set_state(user_id, post["id"], action, state["chat_id"], state["message_id"])
+        new_state = {**state, "action": action}
+        await _show_collect(context, message, new_state, post, new_flow=False)
+    log_event(log, logging.INFO, "text_collect_started", post_id=post["id"], admin=user_id)
+
+
+async def _add_chunk(context, message, state: dict, post: dict, *, new_flow: bool) -> None:
+    db.add_text_chunk(post["id"], message.message_id, message.text)
+    await _show_collect(context, message, state, post, new_flow=new_flow)
+
+
 async def _send_categories(bot, chat_id: int, post: dict) -> None:
     try:
         categories = await get_categories()
@@ -958,8 +1098,13 @@ async def _new_flow_text(update: Update, context: ContextTypes.DEFAULT_TYPE, sta
         db.set_state(user.id, post["id"], "new_content", message.chat_id, None)
         text, markup = ui.content_prompt(db.get_post(post["id"]))
         await message.reply_text(text, reply_markup=markup)
+    elif state["action"] == "new_collect":
+        await _add_chunk(context, message, state, post, new_flow=True)
     elif state["action"] == "new_content":
-        if not await _validate(message, value, MAX_TEXT_LEN, "Matn"):
+        if len(message.text) >= LONG_CHUNK_CHARS:
+            await _begin_collect(context, message, state, post, new_flow=True)
+            return
+        if not await _validate_text(message, value):
             return
         if not db.transition(post["id"], (db.DRAFTING,), db.AWAITING_CATEGORY, actor=user.id,
                              content=value):
@@ -977,7 +1122,12 @@ async def admin_text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     user, message = update.effective_user, update.message
     if not is_admin(user) or message is None or not message.text:
         return
+    async with _text_locks.setdefault(user.id, asyncio.Lock()):
+        await _admin_text(update, context)
 
+
+async def _admin_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user, message = update.effective_user, update.message
     state = db.get_state(user.id)
     if state is None:
         await message.reply_text("Menyu uchun /start, yangi post uchun /new ni bosing.")
@@ -998,12 +1148,18 @@ async def admin_text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         return
 
     value = message.text.strip()
+    if state["action"] in ("text_collect", "text_append"):
+        await _add_chunk(context, message, state, post, new_flow=False)
+        return
     if state["action"] == "title":
         if not await _validate(message, value, MAX_TITLE_LEN, "Sarlavha"):
             return
         fields = {"edited_title": value}
     else:
-        if not await _validate(message, value, MAX_TEXT_LEN, "Matn"):
+        if len(message.text) >= LONG_CHUNK_CHARS:
+            await _begin_collect(context, message, state, post, new_flow=False)
+            return
+        if not await _validate_text(message, value):
             return
         fields = {"edited_content": value}
 

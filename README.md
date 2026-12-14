@@ -26,6 +26,15 @@ python main.py                                           # ishga tushirish
 Eski `bot_data.sqlite3` o‘z joyida qoladi: birinchi ishga tushishda avtomatik migratsiya qilinadi va `bot_data.sqlite3.bak-v0-<vaqt>` zaxira nusxasi olinadi.
 **Bir vaqtda faqat bitta bot nusxasi ishlasin** (aks holda Telegram `Conflict` xatosi).
 
+## Uzun matn (5000 so‘zgacha)
+- Limit **so‘z** bilan o‘lchanadi: `MAX_TEXT_WORDS=5000` (`.env` orqali o‘zgartiriladi). So‘z = harf/raqam ketma-ketligi (o‘zbek lotin/kirill, rus; `o‘zbek`, `ва-ҳоказо` — bitta so‘z; emoji va tinish belgilari so‘z emas; havola = 1 so‘z). `MAX_TEXT_LEN` (120 000 belgi) faqat himoya chegarasi.
+- **Telegram chegarasi**: bitta xabar ≤ 4096, rasm izohi ≤ 1024 belgi (~150–200 so‘z). Shu sababli uzun matn bir xabarga sig‘maydi. Bot:
+  - `/new` da matnni bir necha xabarda yuboring (uzun matnni qo‘yib yuborsangiz Telegram o‘zi bo‘laklaydi) — bot bo‘laklarni xabar ID tartibida birlashtiradi, oxirida **✅ Tayyor**. 3500 belgidan qisqa birinchi xabar avvalgidek darhol qabul qilinadi.
+  - Kanal postining davomi uchun: **🛠 Tahrirlash → ➕ Matn qo‘shish (davomi)** (yoki **📝 Matn** bilan to‘liq almashtirish).
+  - Limitdan oshsa: holat xabarida va «Tayyor» bosilganda aniq so‘z soni ko‘rsatiladi; **🧹 Qaytadan boshlash**.
+  - Kanal posti Telegram chegarasiga yaqin bo‘lsa, adminga ogohlantirish chiqadi.
+- **Sayt tomoni**: bot kodidagi eski izohga ko‘ra sayt API’si `text.slice(0, 20000)` bilan kesgan. Bot buni tekshira olmaydi, shuning uchun matn `SITE_TEXT_WARN_CHARS` (20 000) belgidan uzun bo‘lsa, ko‘rib chiqish ekranida ogohlantiradi. Saytda limit oshirilgach `SITE_TEXT_WARN_CHARS=0` qiling.
+
 ## Cheklovlar
 - Rasm: JPEG/PNG/WebP (fayl imzosi bo‘yicha), har biri ≤ 5 MB, bir postda ≤ 10 ta. Jami so‘rov ≤ 4.2 MB (Vercel 4.5 MB chegarasi): kattaroq bo‘lsa bot kichikroq Telegram o‘lchamini tanlaydi, bo‘lmasa rasmni olib tashlashni so‘raydi.
 - Video, GIF, audio, hujjat, stiker yuborilmaydi (adminga tushuntiriladi).

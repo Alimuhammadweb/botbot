@@ -7,9 +7,10 @@ from telegram.error import TelegramError
 
 from bot import db
 from bot.api import ApiError, PublishResult, publish_post
-from bot.config import redact
+from bot.config import MAX_REQUEST_BYTES, redact
 from bot.logging_setup import log_event
 from bot.media import ImageError, forget_images, is_unsupported_media, prepare_images
+from bot.textutil import text_problem
 from bot.posts import (
     all_images, cover_position, effective_text, effective_title, included,
 )
@@ -51,12 +52,20 @@ async def publish(bot, post_id: int) -> Outcome:
             raise ImageError(
                 "Bu postdagi media turi qo'llab-quvvatlanmaydi (faqat rasm qabul qilinadi)."
             )
+        text, title = effective_text(post), effective_title(post)
+        problem = text_problem(text)
+        if problem:  # limitdan oshgan matn saytga umuman yuborilmaydi
+            return _fail(post_id, problem)
+        # So'rov hajmi: matn + sarlavha + multipart sarlavhalari rasmlar bilan birga hisoblanadi
+        reserve = len(text.encode("utf-8")) + len(title.encode("utf-8")) + 16_384
+        if reserve >= MAX_REQUEST_BYTES:
+            return _fail(post_id, "Matn hajmi saytga bir so‘rovda yuborish chegarasidan oshdi. Matnni qisqartiring.")
         chosen = [image for _, image in included(post)]
-        images = await prepare_images(bot, chosen)
+        images = await prepare_images(bot, chosen, reserve_bytes=reserve)
 
         result = await publish_post(
-            text=effective_text(post),
-            title=effective_title(post),
+            text=text,
+            title=title,
             category=post["category_key"],
             images=images,
             cover_index=cover_position(post),

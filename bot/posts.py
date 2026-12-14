@@ -136,6 +136,18 @@ def assemble(chat_id: int, media_group_id: str | None, parts: list[Part]) -> Ass
     if not full_text and not images:
         return None
 
+    # Telegram chegaralari: rasm izohi 1024, oddiy xabar 4096 belgi. Matn shunga yaqin bo'lsa,
+    # davomi alohida xabarda qolgan bo'lishi mumkin -- administratorga bildiriladi.
+    longest = max((len(p.text) for p in parts), default=0)
+    has_images = any(p.image for p in parts)
+    if (has_images and longest >= 1000) or longest >= 3900:
+        limit = 1024 if has_images else 4096
+        notes.append(
+            f"ℹ️ Post matni Telegram chegarasiga ({limit} belgi) yaqin: davomi kanalda alohida "
+            "xabarda qolgan bo'lishi mumkin. To'liq matn kerak bo'lsa: «📤 Nashr qilishga o'tish» → "
+            "«🛠 Tahrirlash» → «➕ Matn qo'shish (davomi)»."
+        )
+
     title, content = split_post_text(full_text, first_id)
     external_id = (
         f"{chat_id}:mg:{media_group_id}" if media_group_id else f"{chat_id}:{first_id}"

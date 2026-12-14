@@ -5,7 +5,8 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from bot import db
 from bot.api import Category, PublishResult
 from bot.categories import cached_name, paginate
-from bot.config import MAX_IMAGES, MAX_TEXT_LEN, MAX_TITLE_LEN
+from bot.textutil import count_words
+from bot.config import MAX_IMAGES, MAX_TEXT_WORDS, MAX_TITLE_LEN, SITE_TEXT_WARN_CHARS
 from bot.posts import (
     all_images, cover_original_index, effective_text, effective_title, excluded_indexes,
     format_local, included,
@@ -69,6 +70,21 @@ def _category_label(post: dict) -> str:
     return name if name == key else f"{name} ({key})"
 
 
+def _words_line(text_value: str) -> str:
+    words = count_words(text_value)
+    return f"📝 Matn hajmi: {words} so'z (limit: {MAX_TEXT_WORDS})"
+
+
+def _site_warning(text_value: str) -> str:
+    """Sayt eski 20 000 belgilik kesish bilan ishlayotgan bo'lsa, uzun matn kesilishi mumkin."""
+    if SITE_TEXT_WARN_CHARS and len(text_value) > SITE_TEXT_WARN_CHARS:
+        return (
+            f"\n\n⚠️ Matn {len(text_value)} belgi. Sayt API'si ilgari {SITE_TEXT_WARN_CHARS} belgidan "
+            "keyingi qismni kesib tashlagan: yuborishdan oldin saytda limit oshirilganini tekshiring."
+        )
+    return ""
+
+
 # ------------------------------------------------------------------------------
 # Yangi post yaratish (/new): sarlavha -> matn -> kategoriya -> rasm -> ko'rib chiqish
 # ------------------------------------------------------------------------------
@@ -87,8 +103,11 @@ def title_prompt(post: dict) -> Screen:
 
 def content_prompt(post: dict) -> Screen:
     return (
-        f"📌 {preview(effective_title(post), 150)}\n\n2/4 · 📝 Post matnini bitta xabarda yuboring "
-        f"(1–{MAX_TEXT_LEN} belgi). Abzatslar bo'sh qator bilan ajratiladi.\n\nBekor qilish: /cancel",
+        f"📌 {preview(effective_title(post), 150)}\n\n2/4 · 📝 Post matnini yuboring "
+        f"(1–{MAX_TEXT_WORDS} so'z). Abzatslar bo'sh qator bilan ajratiladi.\n\n"
+        "ℹ️ Telegram bitta xabarga ~4000 belgigacha sig'diradi. Matn uzunroq bo'lsa, uni ketma-ket "
+        "bir necha xabarda yuboring (uzun matnni qo'yib yuborsangiz, Telegram o'zi bo'laklaydi): "
+        "bot ularni birlashtiradi, oxirida «✅ Tayyor» tugmasini bosasiz.\n\nBekor qilish: /cancel",
         Markup([_cancel_row(post["id"])]),
     )
 
@@ -212,9 +231,10 @@ def confirmation_screen(post: dict) -> Screen:
         lines.append(f"⭐ Muqova: №{(cover or 0) + 1}")
     elif len(images) == 1:
         lines.append("⭐ Muqova: №1")
+    lines.append(_words_line(text_value))
     lines += ["", f"📝 {preview(text_value, 1200) or '⚠️ Matn bo‘sh — «🛠 Tahrirlash» orqali matn kiriting.'}"]
     lines.append("\n🌐 Til: o'zbek (kirill). «Nashr etish» bosilgach, post saytda darhol ko'rinadi.")
-    text = "\n".join(lines) + _notes(post)
+    text = "\n".join(lines) + _site_warning(text_value) + _notes(post)
     return text, Markup([
         [_btn("🚀 Nashr etish", cb("ok", pid))],
         [_btn("✏️ Kategoriyani o'zgartirish", cb("chc", pid)), _btn("🛠 Tahrirlash", cb("e", pid))],
@@ -232,11 +252,15 @@ def edit_menu_screen(post: dict) -> Screen:
         f"🛠 Postni tahrirlash (#{pid})\n\n"
         f"📌 {preview(effective_title(post), 150)}\n"
         f"📝 {preview(effective_text(post), 300) or '(matn yo‘q)'}\n"
+        f"{_words_line(effective_text(post))}\n"
         f"{_image_line(post)}"
     )
     if not db.is_created(post):
         text += "\n\nTahrir faqat botning nusxasiga yoziladi; kanaldagi post o'zgarmaydi."
-    rows = [[_btn("✏️ Sarlavha", cb("et", pid)), _btn("📝 Matn", cb("ex", pid))]]
+    rows = [
+        [_btn("✏️ Sarlavha", cb("et", pid)), _btn("📝 Matn", cb("ex", pid))],
+        [_btn("➕ Matn qo'shish (davomi)", cb("ea", pid))],
+    ]
     if all_images(post):
         rows.append([_btn("⭐ Muqova", cb("ec", pid)), _btn("🗑 Rasmlarni olib tashlash", cb("ed", pid))])
     if not db.is_created(post) and (
@@ -256,10 +280,44 @@ def input_prompt_screen(post: dict, action: str) -> Screen:
         )
     else:
         text = (
-            f"📝 Yangi matnni bitta xabarda yuboring (1–{MAX_TEXT_LEN} belgi).\n\n"
-            "Bekor qilish: /cancel"
+            f"📝 Yangi matnni yuboring (1–{MAX_TEXT_WORDS} so'z). Matn Telegram'ning bitta xabar "
+            "chegarasidan (~4000 belgi) uzun bo'lsa, uni bir necha xabarda yuboring va oxirida "
+            "«✅ Tayyor» ni bosing.\n\nBekor qilish: /cancel"
         )
     return text, Markup([[_btn("⬅️ Orqaga", cb("e", post["id"]))]])
+
+
+def collect_screen(post: dict, joined: str, *, new_flow: bool, append: bool) -> Screen:
+    """Uzun matn bo'laklarini yig'ish holati: hozirgacha qabul qilingan hajm va tugmalar."""
+    pid = post["id"]
+    words = count_words(joined)
+    over = words > MAX_TEXT_WORDS
+    head = "➕ Matnning davomini yuboring." if append else "📝 Matn qabul qilinmoqda."
+    lines = [
+        head,
+        "",
+        f"Hozircha: {words} so'z, {len(joined)} belgi (limit: {MAX_TEXT_WORDS} so'z).",
+    ]
+    if over:
+        lines += [
+            "",
+            f"⚠️ Limitdan {words - MAX_TEXT_WORDS} so'z ortiq. «✅ Tayyor» qabul qilinmaydi: "
+            "«🧹 Qaytadan boshlash» ni bosing va qisqaroq matn yuboring.",
+        ]
+    else:
+        lines += [
+            "",
+            "Yana bo'lak yuborishingiz mumkin. Hammasi kelgach «✅ Tayyor» ni bosing.",
+        ]
+    if joined:
+        tail = joined[-200:].strip()
+        lines += ["", f"Oxirgi qism: …{tail}"]
+    back = _btn("❌ Bekor qilish", cb("x", pid)) if new_flow else _btn("⬅️ Orqaga", cb("e", pid))
+    return "\n".join(lines), Markup([
+        [_btn("✅ Tayyor", cb("cd", pid))],
+        [_btn("🧹 Qaytadan boshlash", cb("cr", pid))],
+        [back],
+    ])
 
 
 def cover_screen(post: dict) -> Screen:
@@ -427,7 +485,10 @@ HELP_TEXT = (
     "Nashr etish tugmasi postni saytga yuboradi va u darhol ko'rinadi; admin panelda "
     "qo'shimcha tasdiqlash kerak emas.\n\n"
     "Kanalga post tushsa, bot sizga xabar beradi; uni ham shu tartibda nashr qilish mumkin.\n\n"
-    "Qabul qilinadi: matn va rasm (10 tagacha, JPEG/PNG/WebP, har biri ≤ 5 MB).\n"
+    "Qabul qilinadi: matn (5000 so'zgacha) va rasm (10 tagacha, JPEG/PNG/WebP, har biri ≤ 5 MB).\n"
+    "Uzun matn: Telegram bitta xabarga ~4000 belgi sig'diradi (rasm izohiga 1024). Uzunroq matnni "
+    "ketma-ket bir necha xabarda yuboring va «✅ Tayyor» ni bosing; kanal postining davomini "
+    "«🛠 Tahrirlash → ➕ Matn qo'shish» orqali kiriting.\n"
     "Video, GIF, audio, hujjat va stikerlar saytga yuborilmaydi.\n\n"
     "Yangi administrator qo'shish: uning Telegram ID raqami kerak. U botga /id yuborsin, "
     "yoki uning xabarini/kontaktini shu botga yuboring — bot ID'ni yozib beradi.\n\n"

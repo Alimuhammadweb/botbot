@@ -203,14 +203,15 @@ async def _download(bot, size: dict) -> tuple[bytes | None, bool]:
     return data, False
 
 
-async def prepare_images(bot, images: list[dict]) -> list[PreparedImage]:
+async def prepare_images(bot, images: list[dict], reserve_bytes: int = 0) -> list[PreparedImage]:
     """
     Saytga yuboriladigan rasmlarni tayyorlaydi (tartib saqlanadi).
 
     - Har bir rasm uchun 5 MB dan oshmaydigan eng katta o'lcham tanlanadi.
     - Format fayl imzosi bo'yicha tekshiriladi (faqat JPEG/PNG/WebP).
-    - Jami hajm MAX_REQUEST_BYTES dan oshsa, eng katta rasmlar bosqichma-bosqich kichikroq
-      o'lchamga almashtiriladi (Vercel so'rov hajmi chegarasi).
+    - Jami hajm (rasmlar + reserve_bytes: matn, sarlavha va multipart sarlavhalari) MAX_REQUEST_BYTES
+      dan oshsa, eng katta rasmlar bosqichma-bosqich kichikroq o'lchamga almashtiriladi
+      (Vercel so'rov hajmi chegarasi).
     - Yaroqsiz/yo'q rasm -> ImageError. Tarmoq xatolari (telegram.error) tashqariga chiqadi.
     """
     if not images:
@@ -223,7 +224,7 @@ async def prepare_images(bot, images: list[dict]) -> list[PreparedImage]:
             if not (size.get("file_size") and size["file_size"] > MAX_IMAGE_BYTES)
         ]
         if not sizes:
-            raise ImageError(f"{position}-расм ҳажми {_mb(MAX_IMAGE_BYTES)} дан катта.")
+            raise ImageError(f"{position}-rasm hajmi {_mb(MAX_IMAGE_BYTES)} dan katta.")
         usable.append(sizes)
 
     chosen = [0] * len(images)
@@ -232,22 +233,22 @@ async def prepare_images(bot, images: list[dict]) -> list[PreparedImage]:
     async def load(i: int) -> None:
         while True:
             if chosen[i] >= len(usable[i]):
-                raise ImageError(f"{i + 1}-расм ҳажми {_mb(MAX_IMAGE_BYTES)} дан катта.")
+                raise ImageError(f"{i + 1}-rasm hajmi {_mb(MAX_IMAGE_BYTES)} dan katta.")
             try:
                 data, cached = await _download(bot, usable[i][chosen[i]])
             except BadRequest as error:
                 raise ImageError(
-                    f"{i + 1}-расмни Telegram’дан олиб бўлмади ({error.message})."
+                    f"{i + 1}-rasmni Telegram’dan olib bo‘lmadi ({error.message})."
                 ) from None
             if data is None:  # katta ekan -- keyingi (kichikroq) o'lcham
                 chosen[i] += 1
                 continue
             if not data:
-                raise ImageError(f"{i + 1}-расм: Telegram’дан бўш файл келди.")
+                raise ImageError(f"{i + 1}-rasm: Telegram’dan bo‘sh fayl keldi.")
             mime = detect_image_type(data)
             if mime is None:
                 raise ImageError(
-                    f"{i + 1}-расм формати қўллаб-қувватланмайди (фақат JPEG, PNG, WebP)."
+                    f"{i + 1}-rasm formati qo‘llab-quvvatlanmaydi (faqat JPEG, PNG, WebP)."
                 )
             if not cached:
                 await asyncio.to_thread(_write_cache, _cache_path(usable[i][chosen[i]]), data)
@@ -258,15 +259,15 @@ async def prepare_images(bot, images: list[dict]) -> list[PreparedImage]:
         await load(i)
 
     def total() -> int:
-        return sum(len(data) for data, _ in payload)
+        return sum(len(data) for data, _ in payload) + reserve_bytes
 
     while total() > MAX_REQUEST_BYTES:
         smaller = [i for i in range(len(images)) if chosen[i] + 1 < len(usable[i])]
         if not smaller:
             raise ImageError(
-                f"Расмлар жами ҳажми {_mb(total())}: сайтга бир сўровда "
-                f"{_mb(MAX_REQUEST_BYTES)} дан ортиқ юбориб бўлмайди. "
-                "Баъзи расмларни олиб ташланг (🛠 Таҳрирлаш)."
+                f"Rasmlar va matn jami hajmi {_mb(total())}: saytga bir so‘rovda "
+                f"{_mb(MAX_REQUEST_BYTES)} dan ortiq yuborib bo‘lmaydi. "
+                "Ba’zi rasmlarni olib tashlang (🛠 Tahrirlash)."
             )
         biggest = max(smaller, key=lambda k: len(payload[k][0]))
         chosen[biggest] += 1

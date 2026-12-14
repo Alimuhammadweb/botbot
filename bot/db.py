@@ -149,6 +149,12 @@ CREATE TABLE IF NOT EXISTS album_parts (
     received_at TEXT NOT NULL,
     UNIQUE (chat_id, media_group_id, message_id)
 );
+CREATE TABLE IF NOT EXISTS text_chunks (
+    post_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    PRIMARY KEY (post_id, message_id)
+);
 CREATE INDEX IF NOT EXISTS idx_posts_status ON posts(status);
 CREATE INDEX IF NOT EXISTS idx_posts_group ON posts(chat_id, media_group_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_posts_idempotency
@@ -603,6 +609,38 @@ def clear_state(admin_id: int) -> None:
 def clear_states_for_post(post_id: int) -> None:
     with _lock:
         _db().execute("DELETE FROM admin_state WHERE post_id = ?", (post_id,))
+        _db().execute("DELETE FROM text_chunks WHERE post_id = ?", (post_id,))
+
+
+# ==============================================================================
+# UZUN MATN BO'LAKLARI (Telegram bitta xabarga ~4096 belgi sig'diradi)
+# ==============================================================================
+
+def add_text_chunk(post_id: int, message_id: int, text: str) -> None:
+    """Bo'lak Telegram xabar ID'si bilan saqlanadi: xabarlar tartibsiz kelsa ham matn to'g'ri
+    tartibda (ID bo'yicha) yig'iladi, takroriy xabar ikki marta qo'shilmaydi."""
+    with _lock:
+        _db().execute(
+            "INSERT OR REPLACE INTO text_chunks (post_id, message_id, text) VALUES (?, ?, ?)",
+            (post_id, message_id, text),
+        )
+
+
+def text_chunks(post_id: int) -> list[str]:
+    with _lock:
+        rows = _db().execute(
+            "SELECT text FROM text_chunks WHERE post_id = ? ORDER BY message_id", (post_id,)
+        ).fetchall()
+        return [row["text"] for row in rows]
+
+
+def clear_text_chunks(post_id: int, *, keep_base: bool = False) -> None:
+    """keep_base=True: 0-raqamli bo'lak (qo'shishdan oldingi mavjud matn) qoladi."""
+    with _lock:
+        if keep_base:
+            _db().execute("DELETE FROM text_chunks WHERE post_id = ? AND message_id <> 0", (post_id,))
+        else:
+            _db().execute("DELETE FROM text_chunks WHERE post_id = ?", (post_id,))
 
 
 # ==============================================================================

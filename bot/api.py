@@ -97,6 +97,12 @@ def _origin(url: str) -> tuple[str, str]:
     return parts.scheme, parts.netloc.lower()
 
 
+def _same_site(host_a: str, host_b: str) -> bool:
+    """Bir xil sayt: faqat 'www.' qo'shilishi/olib tashlanishi farq qilsa ham (antikorr.uz <-> www.antikorr.uz)."""
+    strip = lambda host: host[4:] if host.startswith("www.") else host  # noqa: E731
+    return strip(host_a) == strip(host_b)
+
+
 def _json_body(response: httpx.Response):
     try:
         return response.json()
@@ -113,13 +119,13 @@ async def _send_once(client: httpx.AsyncClient, method: str, url: str, make_kwar
         if response.status_code in (307, 308):
             location = response.headers.get("location")
             if not location:
-                raise ApiError(f"Сайт {response.status_code} редирект қайтарди, лекин Location йўқ.")
+                raise ApiError(f"Sayt {response.status_code} yo‘naltirish (redirect) qaytardi, lekin Location yo‘q.")
             target = urljoin(current, location)
             old, new = _origin(current), _origin(target)
-            if new[1] != old[1] or (old[0] == "https" and new[0] != "https"):
+            if not _same_site(old[1], new[1]) or (old[0] == "https" and new[0] != "https"):
                 raise ApiError(
-                    "Сайт бошқа манзилга йўналтирди; хавфсизлик учун кузатилмади. "
-                    ".env даги API_URL ни янги манзилга ўзгартиринг.",
+                    "Sayt boshqa manzilga yo‘naltirdi; xavfsizlik uchun kuzatilmadi. "
+                    ".env dagi API_URL ni yangi manzilga o‘zgartiring.",
                     detail=f"{current} -> {target}",
                 )
             _resolved_urls[url] = target
@@ -128,13 +134,13 @@ async def _send_once(client: httpx.AsyncClient, method: str, url: str, make_kwar
 
         if response.status_code in (301, 302, 303):
             raise ApiError(
-                f"Сайт {response.status_code} редирект қайтарди. .env даги API_URL ни "
-                "тўғри манзилга ўзгартиринг.",
+                f"Sayt {response.status_code} yo‘naltirish qaytardi. .env dagi API_URL ni "
+                "to‘g‘ri manzilga o‘zgartiring.",
                 status=response.status_code,
             )
         return response
 
-    raise ApiError("Жуда кўп редирект (API_URL ни текширинг).")
+    raise ApiError("Juda ko‘p yo‘naltirish (API_URL ni tekshiring).")
 
 
 async def _call(method: str, url: str, make_kwargs, *, headers: dict | None = None,
@@ -153,13 +159,13 @@ async def _call(method: str, url: str, make_kwargs, *, headers: dict | None = No
                 response = await _send_once(client, method, url, kwargs)
             except httpx.TimeoutException as error:
                 failure = ApiError(
-                    "Сайт вақтида жавоб бермади (timeout). Қайта юбориш хавфсиз: "
-                    "дубликат яратилмайди.",
+                    "Sayt vaqtida javob bermadi (timeout). Qayta yuborish xavfsiz: "
+                    "dublikat yaratilmaydi.",
                     code="timeout", retryable=True, detail=repr(error),
                 )
             except httpx.TransportError as error:
                 failure = ApiError(
-                    "Сайтга уланиб бўлмади (тармоқ хатоси).",
+                    "Saytga ulanib bo‘lmadi (tarmoq xatosi yoki internet uzilgan).",
                     code="connection", retryable=True, detail=repr(error),
                 )
             else:
@@ -201,39 +207,41 @@ def _http_error(response: httpx.Response, body, *, what: str) -> ApiError:
     detail = f"HTTP {status}: {redact(response.text[:300])}"
 
     if status == 400:
-        text = f"Сўров нотўғри (400): {server or 'маълумот формати'}."
+        text = f"So‘rov noto‘g‘ri (400): {server or 'ma’lumot formati'}."
     elif status == 401:
-        text = ("API калити қабул қилинмади (401). Ботдаги API_SECRET сайтдаги "
-                "BOT_API_SECRET билан бир хил бўлиши керак.")
+        text = ("API kaliti qabul qilinmadi (401). Botdagi API_SECRET saytdagi "
+                "BOT_API_SECRET bilan bir xil bo‘lishi kerak.")
         if body is None:
-            text += " (Жавоб JSON эмас: Vercel Deployment Protection ёқилган бўлиши мумкин.)"
+            text += " (Javob JSON emas: Vercel Deployment Protection yoqilgan bo‘lishi mumkin.)"
     elif status == 403 and code == "forbidden":
-        text = ("Сайт сизга нашр қилишга рухсат бермади (403): Telegram ID сайтдаги "
-                "TELEGRAM_ADMIN_IDS рўйхатида йўқ.")
+        text = ("Sayt sizga nashr qilishga ruxsat bermadi (403): Telegram ID saytdagi "
+                "TELEGRAM_ADMIN_IDS ro‘yxatida yo‘q.")
     elif status == 403:
-        text = "API рухсат бермади (403). Сайт ҳимояси/firewall созламаларини текширинг."
+        text = "API ruxsat bermadi (403). Sayt himoyasi/firewall sozlamalarini tekshiring."
     elif status == 404:
-        text = f"{what} манзили топилмади (404). .env даги API_URL / CATEGORIES_URL ни текширинг."
+        text = f"{what} manzili topilmadi (404). .env dagi API_URL / CATEGORIES_URL ni tekshiring."
     elif status == 409:
-        text = f"Конфликт (409): {server or 'сайт сўровни қабул қилмади'}."
+        text = f"Ziddiyat (409): {server or 'sayt so‘rovni qabul qilmadi'}."
     elif status == 413:
-        text = ("Сўров ҳажми жуда катта (413). Расмлар сонини ёки ҳажмини камайтиринг "
-                "(🛠 Таҳрирлаш → расмни олиб ташлаш).")
+        text = ("So‘rov hajmi juda katta (413): sayt matn + rasmlarni birga qabul qila olmadi. "
+                "Rasmlar sonini kamaytiring (🛠 Tahrirlash → rasmni olib tashlash) yoki matnni "
+                "qisqartiring. Matn juda uzun bo‘lsa, sayt tomonidagi so‘rov hajmi chegarasini "
+                "ham tekshiring.")
     elif status == 422:
         if code == "unknown_category":
-            text = "Танланган категория сайтда топилмади ёки фаол эмас. Бошқа категория танланг."
+            text = "Tanlangan kategoriya saytda topilmadi yoki faol emas. Boshqa kategoriya tanlang."
         elif code == "too_large":
-            text = "Расм ҳажми сайт чегарасидан ошди."
+            text = "Rasm hajmi sayt chegarasidan oshdi."
         elif code in ("unsupported_type", "empty_file"):
-            text = "Расм формати сайтда қабул қилинмади (фақат JPEG, PNG, WebP)."
+            text = "Rasm formati saytda qabul qilinmadi (faqat JPEG, PNG, WebP)."
         else:
-            text = f"Сайт маълумотни рад этди (422): {server or 'номаълум сабаб'}."
+            text = f"Sayt ma’lumotni rad etdi (422): {server or 'sabab ko‘rsatilmagan'}."
     elif status == 429:
-        text = "Сайт сўровларни вақтинча чеклаяпти (429). Бироздан кейин қайта уриниб кўринг."
+        text = "Sayt so‘rovlarni vaqtincha cheklayapti (429). Birozdan keyin qayta urinib ko‘ring."
     elif status >= 500:
-        text = f"Сайтда ички хато ({status}). Бироздан кейин қайта уриниб кўринг."
+        text = f"Saytda ichki xato ({status}). Birozdan keyin qayta urinib ko‘ring (post saqlanib qoldi)."
     else:
-        text = f"Кутилмаган жавоб ({status})."
+        text = f"Kutilmagan javob ({status})."
 
     return ApiError(
         text, status=status, code=code,
@@ -256,8 +264,8 @@ async def fetch_categories() -> list[Category]:
     items = body.get("categories") if isinstance(body, dict) else None
     if not isinstance(body, dict) or body.get("ok") is not True or not isinstance(items, list):
         raise ApiError(
-            "Сайт категориялар ўрнига кутилмаган жавоб қайтарди "
-            "(CATEGORIES_URL тўғри эканини текширинг).",
+            "Sayt kategoriyalar o‘rniga kutilmagan javob qaytardi "
+            "(CATEGORIES_URL to‘g‘ri ekanini tekshiring).",
             status=response.status_code, detail=redact(response.text[:200]),
         )
 
@@ -350,8 +358,8 @@ async def publish_post(
 
     if not isinstance(body, dict) or body.get("ok") is not True or article_id is None:
         raise ApiError(
-            "Сайт кутилган JSON жавобини қайтармади (API_URL тўғри эканини текширинг). "
-            "Қайта юбориш хавфсиз: дубликат яратилмайди.",
+            "Sayt kutilgan JSON javobini qaytarmadi (API_URL to‘g‘ri ekanini tekshiring). "
+            "Qayta yuborish xavfsiz: dublikat yaratilmaydi.",
             status=status, retryable=True, detail=redact(response.text[:200]),
         )
 
@@ -363,8 +371,8 @@ async def publish_post(
     # Muvaffaqiyat faqat sayt postni HAQIQATDA e'lon qilganini tasdiqlasa hisoblanadi
     if site_status != "PUBLISHED" or published is not True:
         raise ApiError(
-            f"Сайт постни сақлади, лекин нашр қилмади (ҳолат: {site_status or 'номаълум'}). "
-            "Сайт созламаларини текширинг.",
+            f"Sayt postni saqladi, lekin nashr qilmadi (holat: {site_status or 'noma’lum'}). "
+            "Sayt sozlamalarini tekshiring.",
             status=status, detail=redact(response.text[:200]),
         )
     url = body.get("url") if isinstance(body.get("url"), str) and body["url"].startswith(("http://", "https://")) else None

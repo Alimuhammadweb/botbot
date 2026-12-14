@@ -368,9 +368,9 @@ class TestMedia(BaseCase):
 
     async def test_invalid_format_missing_file_and_too_large(self):
         self.bot.files["g_b"] = b"GIF89a" + b"0" * 50
-        with self.assertRaisesRegex(media.ImageError, "формати"):
+        with self.assertRaisesRegex(media.ImageError, "formati"):
             await media.prepare_images(self.bot, [self.img("g")])
-        with self.assertRaisesRegex(media.ImageError, "Telegram’дан олиб бўл"):
+        with self.assertRaisesRegex(media.ImageError, "Telegram’dan olib bo‘l"):
             await media.prepare_images(self.bot, [self.img("missing")])
         big = media.image_entry(photo_sizes("big", small=(1, 1, 6 * 1024 * 1024), big=(9, 9, 7 * 1024 * 1024)), 1)
         with self.assertRaisesRegex(media.ImageError, "5.0 MB"):
@@ -393,7 +393,7 @@ class TestMedia(BaseCase):
             out = await media.prepare_images(self.bot, [self.img("a"), self.img("b")])
             self.assertLessEqual(sum(len(p.data) for p in out), 1500)
             media.MAX_REQUEST_BYTES = 50
-            with self.assertRaisesRegex(media.ImageError, "жами ҳажми"):
+            with self.assertRaisesRegex(media.ImageError, "jami hajmi"):
                 await media.prepare_images(self.bot, [self.img("a")])
         finally:
             media.MAX_REQUEST_BYTES = orig
@@ -449,7 +449,7 @@ class TestApiClient(BaseCase):
         with self.assertRaises(api.ApiError) as ctx:
             await self.publish()
         self.assertEqual(ctx.exception.code, "timeout")
-        self.assertIn("дубликат яратилмайди", ctx.exception.message)
+        self.assertIn("dublikat yaratilmaydi", ctx.exception.message)
         again = await self.publish()
         self.assertEqual((again.article_id, again.duplicate), (555, True))
         self.assertEqual(len(self.site.articles), 1)
@@ -458,7 +458,7 @@ class TestApiClient(BaseCase):
         cases = [
             (400, {"error": "text required"}, "400"), (401, {"error": "unauthorized"}, "BOT_API_SECRET"),
             (403, {}, "403"), (403, {"error": "forbidden"}, "TELEGRAM_ADMIN_IDS"), (404, {}, "404"), (413, {}, "413"),
-            (422, {"error": "unknown_category"}, "категория"), (422, {"error": "unsupported_type"}, "JPEG"),
+            (422, {"error": "unknown_category"}, "kategoriya"), (422, {"error": "unsupported_type"}, "JPEG"),
             (409, {"error": "x"}, "409"),
         ]
         for status, body, expect in cases:
@@ -483,7 +483,7 @@ class TestApiClient(BaseCase):
     async def test_site_that_does_not_publish_is_an_error(self):
         for body in ({"ok": True, "articleId": 7, "status": "DRAFT", "published": False}, {"ok": True, "articleId": 7}):
             self.site.script = [httpx.Response(201, json=body)]
-            with self.assertRaisesRegex(api.ApiError, "нашр қилмади"):
+            with self.assertRaisesRegex(api.ApiError, "nashr qilmadi"):
                 await self.publish(idempotency_key="k9")
 
     async def test_409_with_article_is_success_duplicate(self):
@@ -506,7 +506,7 @@ class TestApiClient(BaseCase):
         self.assertEqual(second.headers["authorization"], "Bearer s3cret-test")
         api._resolved_urls.clear()
         self.site.script = [httpx.Response(307, headers={"location": "https://evil.test/steal"})]
-        with self.assertRaisesRegex(api.ApiError, "хавфсизлик"):
+        with self.assertRaisesRegex(api.ApiError, "xavfsizlik"):
             await self.publish(idempotency_key="k3")
         self.assertFalse([r for r in self.site.requests if r.url.host == "evil.test"])
 
@@ -557,10 +557,10 @@ class TestWorkflow(BaseCase):
         self.assertEqual(post["status"], "pending")
         msg = self.bot.sent[-1]
         self.assertEqual(msg.chat_id, ADMIN)
-        self.assertTrue(msg.text.startswith("🆕 Янги пост аниқланди!"))
-        for part in ("Сарлавҳа", "Матн", "Манба: Kanal", "24.11.2026 00:30", "Расмлар: йўқ"):
+        self.assertTrue(msg.text.startswith("🆕 Yangi post aniqlandi!"))
+        for part in ("Сарлавҳа", "Матн", "Manba: Kanal", "24.11.2026 00:30", "Rasmlar: yo'q"):
             self.assertIn(part, msg.text)
-        self.assertEqual([b.text for b in buttons(msg.markup)], ["📤 Нашр қилишга ўтиш", "❌ Бекор қилиш", "⏭ Ўтказиб юбориш"])
+        self.assertEqual([b.text for b in buttons(msg.markup)], ["📤 Nashr qilishga o'tish", "❌ Bekor qilish", "⏭ O'tkazib yuborish"])
         self.assertEqual(db.get_post(post["id"])["admin_message_id"], msg.message_id)
         self.assertEqual(self.site.requests, [])  # hech narsa avtomatik yuborilmadi
 
@@ -571,15 +571,15 @@ class TestWorkflow(BaseCase):
         p = db.get_post(pid)
         self.assertEqual(p["status"], "awaiting_category")  # til bosqichi yo'q
         cat_screen = self.bot.edits[-1]
-        self.assertIn("Категорияни танланг", cat_screen.text)
+        self.assertIn("Kategoriyani tanlang", cat_screen.text)
         self.assertEqual([b.text for b in buttons(cat_screen.markup)][:2], ["Ҳуқуқий", "Сиёсат"])  # сайт номлари (кирилл)
         await self.click(f"k:{pid}:2")
         p = db.get_post(pid)
         self.assertEqual((p["status"], p["category_key"]), ("awaiting_confirmation", "politics"))  # NOM emas, KALIT
         conf = self.bot.edits[-1]
-        for part in ("📋 Постни текширинг", "Сарлавҳа", "Сиёсат (politics)", "Матн қатори"):
+        for part in ("📋 Postni tekshiring", "Сарлавҳа", "Сиёсат (politics)", "Матн қатори"):
             self.assertIn(part, conf.text)
-        self.assertEqual([b.text for b in buttons(conf.markup)][0], "🚀 Нашр этиш")
+        self.assertEqual([b.text for b in buttons(conf.markup)][0], "🚀 Nashr etish")
         self.assertEqual(self.site.posts(), [])  # tasdiqlanmaguncha yuborilmaydi
         await self.click(f"ok:{pid}")
         p = db.get_post(pid)
@@ -591,7 +591,7 @@ class TestWorkflow(BaseCase):
         self.assertEqual(req.headers["x-telegram-user-id"], str(ADMIN))
         self.assertEqual(req.headers["idempotency-key"], f"tg:{CH}:1")
         done = self.bot.edits[-1].text
-        for part in ("✅ Пост сайтда нашр этилди", "101", "Сиёсат", "https://antikor.test/uz/article/t-101", "0 та", "дарҳол кўринади"):
+        for part in ("✅ Post saytda nashr etildi", "101", "Сиёсат", "https://antikor.test/uz/article/t-101", "0 ta", "saytda darhol ko'rinadi"):
             self.assertIn(part, done)
 
     async def test_new_post_flow_in_bot_title_content_category_image_preview_publish(self):
@@ -599,7 +599,7 @@ class TestWorkflow(BaseCase):
         upd, _ = msg_update("/new")
         upd.effective_chat = SimpleNamespace(id=ADMIN)
         await handlers.new_handler(upd, s)
-        self.assertIn("Пост сарлавҳасини юборинг", self.bot.sent[-1].text)
+        self.assertIn("Post sarlavhasini yuboring", self.bot.sent[-1].text)
         post = db.list_by_status((db.DRAFTING,))[0]
         pid = post["id"]
         self.assertEqual(db.get_state(ADMIN)["action"], "new_title")
@@ -616,7 +616,7 @@ class TestWorkflow(BaseCase):
         await handlers.admin_text_handler(upd, s)
         p = db.get_post(pid)
         self.assertEqual((p["status"], p["title"], p["content"]), ("awaiting_category", "Янги пост сарлавҳаси", "Биринчи абзац\n\nИккинчи абзац"))
-        self.assertIn("Категорияни танланг", self.bot.sent[-1].text)
+        self.assertIn("Kategoriyani tanlang", self.bot.sent[-1].text)
         # orqaga -> matnni qayta so'rash, so'ng yana kategoriya
         await self.click(f"b:{pid}")
         self.assertEqual(db.get_state(ADMIN)["action"], "new_content")
@@ -639,8 +639,8 @@ class TestWorkflow(BaseCase):
         p = db.get_post(pid)
         self.assertEqual(p["status"], "awaiting_confirmation")
         self.assertIsNone(db.get_state(ADMIN))
-        self.assertIn("🚀 Нашр этиш", [b.text for b in buttons(self.bot.sent[-1].markup)])
-        self.assertIn("Расмлар: 2 та", self.bot.sent[-1].text)
+        self.assertIn("🚀 Nashr etish", [b.text for b in buttons(self.bot.sent[-1].markup)])
+        self.assertIn("Rasmlar: 2 ta", self.bot.sent[-1].text)
         self.assertEqual(self.site.posts(), [])  # ko'rib chiqishda hali yuborilmagan
         await self.click(f"ok:{pid}")
         p = db.get_post(pid)
@@ -702,13 +702,13 @@ class TestWorkflow(BaseCase):
         self.assertEqual(db.get_post(post["id"])["attempts"], 1)
         late = await self.click(f"ok:{post['id']}")  # yuborilgandan keyin ham
         self.assertEqual(len(self.site.posts()), 1)
-        self.assertIn("аллақачон", late.answers[0][0])
+        self.assertIn("allaqachon", late.answers[0][0])
 
     async def test_cancel_and_skip(self):
         a, b = await self.new_post(1), await self.new_post(2)
         await self.click(f"x:{a['id']}")
         self.assertEqual(db.get_post(a["id"])["status"], "cancelled")
-        self.assertIn("Бекор қилинган", self.bot.edits[-1].text)
+        self.assertIn("Bekor qilingan", self.bot.edits[-1].text)
         await self.click(f"y:{a['id']}")  # bekor qilingan postni qayta ochib bo'lmaydi
         self.assertEqual(db.get_post(a["id"])["status"], "cancelled")
         await self.click(f"s:{b['id']}")
@@ -720,8 +720,8 @@ class TestWorkflow(BaseCase):
         await self.click(f"x:{c['id']}")
         self.assertEqual(db.get_post(c["id"])["status"], "cancelled")
         stats = ui.stats_text()
-        self.assertIn("Бекор қилинган: 2", stats)
-        self.assertIn("Ўтказиб юборилган: 1", stats)
+        self.assertIn("Bekor qilingan: 2", stats)
+        self.assertIn("O'tkazib yuborilgan: 1", stats)
 
     async def test_unauthorized_and_invalid_callbacks(self):
         post = await self.new_post(1)
@@ -747,7 +747,7 @@ class TestWorkflow(BaseCase):
         self.assertEqual(db.get_post(pid)["status"], "pending")
         await self.click(f"y:{pid}")
         q = await self.click(f"y:{pid}")  # takror bosish
-        self.assertIn("эскирган", q.answers[0][0])
+        self.assertIn("eskirgan", q.answers[0][0])
         self.assertEqual(db.get_post(pid)["status"], "awaiting_category")
         for old in ("l", "chl"):  # eski "til" tugmalari zararsiz
             q = await self.click(f"{old}:{pid}:uz")
@@ -757,7 +757,7 @@ class TestWorkflow(BaseCase):
         post = await self.new_post(1)
         await self.click(f"y:{post['id']}", user=ADMIN)
         q = await self.click(f"k:{post['id']}:1", user=ADMIN2)
-        self.assertIn("бошқа администратор", q.answers[0][0])
+        self.assertIn("boshqa administrator", q.answers[0][0])
         await self.click(f"x:{post['id']}", user=ADMIN2)
         self.assertEqual(db.get_post(post["id"])["status"], "awaiting_category")
         self.assertEqual(db.get_post(post["id"])["admin_id"], ADMIN)
@@ -784,8 +784,8 @@ class TestWorkflow(BaseCase):
         self.site.script = [httpx.Response(500)] * 3
         await self.click(f"y:{pid}")
         err = self.bot.edits[-1]
-        self.assertIn("Категорияларни юклаб бўлмади", err.text)
-        self.assertIn("🔄 Қайта уриниш", [b.text for b in buttons(err.markup)])
+        self.assertIn("Kategoriyalarni yuklab bo'lmadi", err.text)
+        self.assertIn("🔄 Qayta urinish", [b.text for b in buttons(err.markup)])
         self.assertEqual(db.get_post(pid)["status"], "awaiting_category")  # holat saqlandi
         # tanlashga urinish ham ruxsat bermaydi
         self.site.script = [httpx.Response(500)] * 3
@@ -803,7 +803,7 @@ class TestWorkflow(BaseCase):
         # sayt kategoriyasiz
         self.site.categories = []
         await self.click(f"rf:{pid}:0")
-        self.assertIn("фаол категория топилмади", self.bot.edits[-1].text)
+        self.assertIn("faol kategoriya topilmadi", self.bot.edits[-1].text)
         await self.click(f"ok:{pid}")
         self.assertEqual(self.site.posts(), [])
 
@@ -816,7 +816,7 @@ class TestWorkflow(BaseCase):
         self.assertEqual(p["status"], "failed")
         self.assertIn("401", p["last_error"])
         self.assertNotIn("s3cret-test", p["last_error"])
-        self.assertIn("🔁 Қайта юбориш", [b.text for b in buttons(self.bot.edits[-1].markup)])
+        self.assertIn("🔁 Qayta yuborish", [b.text for b in buttons(self.bot.edits[-1].markup)])
         # /failed ro'yxati
         text, markup = ui.list_screen("failed", 0)
         self.assertIn(f"#{pid}", buttons(markup)[0].text)
@@ -834,7 +834,7 @@ class TestWorkflow(BaseCase):
         await self.click(f"ok:{post['id']}")
         p = db.get_post(post["id"])
         self.assertEqual((p["status"], p["article_id"]), ("sent", 321))
-        self.assertIn("аллақачон мавжуд", self.bot.edits[-1].text)
+        self.assertIn("allaqachon mavjud", self.bot.edits[-1].text)
 
     async def test_site_not_publishing_is_reported_as_failure(self):
         post = await self.to_confirmation(await self.new_post(1))
@@ -842,7 +842,7 @@ class TestWorkflow(BaseCase):
         await self.click(f"ok:{post['id']}")
         p = db.get_post(post["id"])
         self.assertEqual(p["status"], "failed")  # bot "yuborildi" demaydi
-        self.assertIn("нашр қилмади", self.bot.edits[-1].text)
+        self.assertIn("nashr qilmadi", self.bot.edits[-1].text)
         await self.click(f"rt:{post['id']}")
         await self.click(f"ok:{post['id']}")  # qayta yuborish: sayt dublikatni haqiqiy holat bilan qaytaradi
         self.assertEqual(db.get_post(post["id"])["status"], "sent")
@@ -879,23 +879,23 @@ class TestWorkflow(BaseCase):
         post = await self.new_post(1)
         q = FakeQuery(f"approve:{post['id']}", chat_id=ADMIN)
         await handlers.legacy_callback(cb_update(q), SimpleNamespace(bot=self.bot))
-        self.assertIn("Эски тугма", q.answers[0][0])
-        self.assertIn("Янги пост аниқланди", self.bot.sent[-1].text)
+        self.assertIn("Eski tugma", q.answers[0][0])
+        self.assertIn("Yangi post aniqlandi", self.bot.sent[-1].text)
         self.assertEqual(db.get_post(post["id"])["status"], "pending")
 
     async def test_commands(self):
         post = await self.new_post(1)
         s = SimpleNamespace(bot=self.bot)
-        for fn, expect in ((handlers.start_handler, "Асосий меню"), (handlers.help_handler, "Ёрдам"),
-                           (handlers.pending_handler, "Кутилаётган постлар (1)"), (handlers.failed_handler, "йўқ"),
-                           (handlers.stats_handler, "Статистика")):
+        for fn, expect in ((handlers.start_handler, "Asosiy menyu"), (handlers.help_handler, "Yordam"),
+                           (handlers.pending_handler, "Kutilayotgan postlar (1)"), (handlers.failed_handler, "yo'q"),
+                           (handlers.stats_handler, "Statistika")):
             upd, m = msg_update("/x")
             await fn(upd, s)
             self.assertIn(expect, m.replies[0], fn.__name__)
         upd, m = msg_update("/start", user=STRANGER)
         await handlers.start_handler(upd, s)
         self.assertIn("999", m.replies[0])
-        self.assertNotIn("Асосий меню", m.replies[0])
+        self.assertNotIn("Asosiy menyu", m.replies[0])
         upd, m = msg_update("/pending", user=STRANGER)
         await handlers.pending_handler(upd, s)
         self.assertEqual(m.replies, [])
@@ -903,15 +903,15 @@ class TestWorkflow(BaseCase):
         await self.click(f"y:{post['id']}")
         upd, m = msg_update("/cancel")
         await handlers.cancel_handler(upd, s)
-        self.assertIn("қайтди", m.replies[0])
+        self.assertIn("qaytdi", m.replies[0])
         self.assertEqual(db.get_post(post["id"])["status"], "pending")
         upd, m = msg_update("/cancel")
         await handlers.cancel_handler(upd, s)
-        self.assertIn("йўқ", m.replies[0])
+        self.assertIn("yo'q", m.replies[0])
         # menyu tugmalari
         q = FakeQuery("m:pending", chat_id=ADMIN)
         await handlers.menu_callback(cb_update(q), s)
-        self.assertIn("Кутилаётган постлар", self.bot.edits[-1].text)
+        self.assertIn("Kutilayotgan postlar", self.bot.edits[-1].text)
 
     async def test_source_channel_filter(self):
         orig = (handlers.SOURCE_CHANNEL_ID, handlers.SOURCE_CHANNEL_USERNAME)
@@ -934,7 +934,7 @@ class TestEditing(BaseCase):
         s = SimpleNamespace(bot=self.bot)
         upd, m = msg_update("x" * 300)
         await handlers.admin_text_handler(upd, s)
-        self.assertIn("рухсат этилгани", m.replies[0])
+        self.assertIn("ruxsat etilgani", m.replies[0])
         self.assertIsNone(db.get_post(pid)["edited_title"])
         upd, m = msg_update("Yangi sarlavha")
         await handlers.admin_text_handler(upd, s)
@@ -1008,7 +1008,7 @@ class TestImagesAndAlbums(BaseCase):
         self.assertTrue(f["_files"][0][2].startswith(b"\xff\xd8\xff"))
         self.assertEqual(f["cover_index"], "0")
         self.assertEqual(db.get_post(post["id"])["status"], "sent")
-        self.assertIn("Юкланган расмлар: 1 та", self.bot.edits[-1].text)
+        self.assertIn("Yuklangan rasmlar: 1 ta", self.bot.edits[-1].text)
 
     async def test_album_becomes_one_post_in_order(self):
         await self.album("G1", 3, order=[40, 42, 41])  # kelish tartibi aralash
@@ -1020,7 +1020,7 @@ class TestImagesAndAlbums(BaseCase):
         self.assertEqual((p["external_id"], p["media_group_id"], p["title"], p["message_id"]), (f"{CH}:mg:G1", "G1", "Albom", 40))
         self.assertEqual([i["message_id"] for i in handlers.all_images(p)], [40, 41, 42])
         self.assertEqual(self.bot.groups[0][1], ["№1", "№2", "№3"])
-        self.assertIn("Расмлар: 3 та", self.bot.sent[-1].text)
+        self.assertIn("Rasmlar: 3 ta", self.bot.sent[-1].text)
         self.assertEqual(db.pending_album_groups(), [])
         # yuborish: tartib va muqova
         p = await self.to_confirmation(p)
@@ -1053,7 +1053,7 @@ class TestImagesAndAlbums(BaseCase):
         self.assertTrue(q.answers[-1][1])
         self.assertEqual(db.get_post(pid)["cover_index"], 3)
         await self.click(f"b:{pid}")
-        self.assertIn("3 та (асл нусхада 4 та, 1 таси олиб ташланган)", self.bot.edits[-1].text)
+        self.assertIn("3 ta (asl nusxada 4 ta, 1 tasi olib tashlangan)", self.bot.edits[-1].text)
         await self.click(f"ok:{pid}")
         f = form_fields(self.site.posts()[0])
         self.assertEqual(len(f["_files"]), 3)
@@ -1075,14 +1075,14 @@ class TestImagesAndAlbums(BaseCase):
         await handlers.collector.wait_idle()
         self.assertEqual(len(db.list_by_status(db.ALL_STATUSES)), 1)
         self.assertEqual(len(handlers.all_images(db.get_post(p["id"]))), 3)
-        self.assertIn("Расмлар: 3 та", self.bot.edits[-1].text)
+        self.assertIn("Rasmlar: 3 ta", self.bot.edits[-1].text)
         # tasdiqlash boshlangandan keyin kelgan bo'lak qo'shilmaydi, admin ogohlantiriladi
         await self.to_confirmation(db.get_post(p["id"]))
         self.bot.files.update({"l2_s": JPEG, "l2_b": JPEG + b"M"})
         await handlers.channel_post_handler(channel_update(channel_msg(100, photo=photo_sizes("l2"), group="G3")), SimpleNamespace(bot=self.bot))
         await handlers.collector.wait_idle()
         self.assertEqual(len(handlers.all_images(db.get_post(p["id"]))), 3)
-        self.assertIn("кеч", self.bot.sent[-1].text)
+        self.assertIn("kech", self.bot.sent[-1].text)
 
     async def test_album_survives_restart(self):
         for mid in (20, 21):
@@ -1097,12 +1097,12 @@ class TestImagesAndAlbums(BaseCase):
         s = SimpleNamespace(bot=self.bot)
         await handlers.channel_post_handler(channel_update(channel_msg(30, video=object())), s)  # faqat video
         self.assertIsNone(db.get_by_external_id(f"{CH}:30"))
-        self.assertIn("қўллаб-қувватланмайдиган", self.bot.sent[-1].text)
-        self.assertIn("видео", self.bot.sent[-1].text)
+        self.assertIn("qo'llab-quvvatlanmaydigan", self.bot.sent[-1].text)
+        self.assertIn("video", self.bot.sent[-1].text)
         await handlers.channel_post_handler(channel_update(channel_msg(31, caption="Video izoh\nmatn", video=object())), s)
         p = db.get_by_external_id(f"{CH}:31")  # izohli video -> faqat matn post + ogohlantirish
         self.assertEqual(handlers.all_images(p), [])
-        self.assertIn("видео", self.bot.sent[-1].text)
+        self.assertIn("video", self.bot.sent[-1].text)
         await handlers.channel_post_handler(channel_update(channel_msg(32, sticker=object())), s)
         self.assertIsNone(db.get_by_external_id(f"{CH}:32"))
         # eski bazadagi video yozuvi saytga rasm sifatida yuborilmaydi
@@ -1121,12 +1121,12 @@ class TestImagesAndAlbums(BaseCase):
         await self.click(f"ok:{post['id']}")
         p = db.get_post(post["id"])
         self.assertEqual(p["status"], "failed")
-        self.assertIn("формати", p["last_error"])
+        self.assertIn("formati", p["last_error"])
         self.assertEqual(self.site.posts(), [])
         del self.bot.files["p40_0_b"]
         await self.click(f"rt:{post['id']}")
         await self.click(f"ok:{post['id']}")
-        self.assertIn("Telegram’дан олиб бўл", db.get_post(post["id"])["last_error"])
+        self.assertIn("Telegram’dan olib bo‘l", db.get_post(post["id"])["last_error"])
 
 
 class TestSecretsNeverLeak(BaseCase):

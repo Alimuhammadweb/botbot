@@ -44,7 +44,14 @@ CACHE_DIR = _env("MEDIA_CACHE_DIR") or str(BASE_DIR / "media_cache")
 
 # ---- Post qoidalari -------------------------------------------------------
 MAX_TITLE_LEN = 200            # sayt: title.slice(0, 200)
-MAX_TEXT_LEN = 20000           # sayt: text.slice(0, 20000)
+# Matn limiti SO'Z bilan o'lchanadi. MAX_TEXT_LEN -- faqat g'ayritabiiy (masalan, bo'shliqsiz
+# juda uzun) matnlardan himoya uchun belgilar bo'yicha yuqori chegara.
+MAX_TEXT_WORDS = int(_env_number("MAX_TEXT_WORDS", 5000, 1, 100_000))
+MAX_TEXT_LEN = int(_env_number("MAX_TEXT_LEN", 120_000, 1_000, 5_000_000))
+# Sayt API'si ilgari text.slice(0, 20000) bilan kesgan. Matn shundan uzun bo'lsa bot
+# ko'rib chiqish ekranida ogohlantiradi (sayt kodi yangilanmagan bo'lsa matn kesilishi mumkin).
+# Sayt yangilangach SITE_TEXT_WARN_CHARS=0 qilib ogohlantirishni o'chiring.
+SITE_TEXT_WARN_CHARS = int(_env_number("SITE_TEXT_WARN_CHARS", 20000, 0, 5_000_000))
 MAX_IMAGES = 10                # sayt: bir so'rovda 10 tagacha rasm
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 # Vercel funksiyalari so'rov tanasini 4.5 MB bilan cheklaydi (rasmlar + matn + multipart
